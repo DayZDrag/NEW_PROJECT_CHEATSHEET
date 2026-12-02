@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Проверяет синхронизацию правил, реестра и рекомендаций на изолированных Git-репозиториях.
 #>
@@ -51,6 +51,7 @@ try {
     foreach ($directory in @($template, $project, $missingRegistryTemplate, $missingRecommendationsTemplate)) {
         $null = New-Item -ItemType Directory -Path $directory
         $null = Invoke-TestGit $directory @('init', '--quiet')
+        $null = Invoke-TestGit $directory @('config', '--local', 'core.autocrlf', 'false')
     }
     foreach ($name in @('NEW_PROJECT_CHEATSHEET.md', 'TECHNOLOGY_REGISTRY.md', 'COORDINATION_RECOMMENDATIONS.md')) {
         Copy-Item -LiteralPath (Join-Path $sourceRoot $name) -Destination (Join-Path $template $name)
@@ -69,20 +70,12 @@ try {
     $recommendationsSnapshotText = [System.IO.File]::ReadAllText($recommendationsPath).Trim()
     $rulesText = [System.IO.File]::ReadAllText((Join-Path $template 'NEW_PROJECT_CHEATSHEET.md')).Trim()
     $replacementRule = 'До явного согласия пользователя на предложенный вариант действует прежнее дерево.'
-    foreach ($name in @('NEW_PROJECT_CHEATSHEET.md', 'COORDINATION_RECOMMENDATIONS.md')) {
-        $document = [System.IO.File]::ReadAllText((Join-Path $template $name))
-        Assert-True ($document.Contains('У каждого координатора ровно два прямых подчинённых. У каждого рабочего ноль подчинённых.')) "В источнике нарушено двоичное ветвление: $name"
-        Assert-True ($document.Contains('явное подтверждение показанного дерева')) "В источнике потеряно согласование дерева: $name"
-        Assert-True ($document.Contains('координатор вправе предложить')) "В источнике потеряно право предложить новое дерево: $name"
-        Assert-True ($document.Contains($replacementRule)) "В источнике потеряно согласование замены дерева: $name"
-        Assert-True ($document.Contains('Каждую изменённую версию координатор снова показывает и согласует с пользователем до первого действия по ней.')) "Нет повторного согласования изменённой версии: $name"
-        $example = [regex]::Match($document, '(?ms)^```text\r?\n([^\r\n]+ · 3 агента\r?\n.*?)^```\s+Подтверждаете это дерево команды\?')
-        Assert-True $example.Success "Нет схемы с числом агентов и вопросом о подтверждении: $name"
-        $treeLines = $example.Groups[1].Value -split '\r?\n'
-        Assert-True (@($treeLines -match '^Координатор · .+ / xhigh$').Count -eq 1) "В схеме отсутствует координатор: $name"
-        foreach ($prefixInTree in @('├── ', '└── ', '│   ├─ ', '│   └─ ', '    ├─ ', '    └─ ')) {
-            Assert-True (@($treeLines -clike "$prefixInTree*").Count -eq 1) "Проверьте ветвь или поручение '$prefixInTree' в схеме: $name"
-        }
+    Assert-True ($rulesText.Contains($replacementRule)) 'Потеряно согласование замены дерева.'
+    $example = [regex]::Match($recommendationsSnapshotText, '(?ms)^```text\r?\n([^\r\n]+ · 5 агентов\r?\n.*?)^```\s+Подтверждаете это дерево команды\?')
+    Assert-True $example.Success 'Нет полной схемы команды с вопросом о подтверждении.'
+    $treeLines = $example.Groups[1].Value -split '\r?\n'
+    foreach ($role in @('Координатор', '├── DevOps', '│   ├── Программист', '│   └── Тестер', '└── Оптимизатор')) {
+        Assert-True (@($treeLines -clike "$role · * / Ultra").Count -eq 1) "Нет роли $role в примере."
     }
     Invoke-TestSync $project $template 'UPDATED'
     $preferences = [System.IO.File]::ReadAllText((Join-Path $project 'PREFERENCES.md'))
@@ -90,12 +83,20 @@ try {
     Assert-True ((Get-TestFileSha256 -Path $recommendationsPath) -ceq $recommendationsHashBeforeInitialSync) 'Синхронизация изменила источник рекомендаций.'
     foreach ($relative in $targets) {
         $content = [System.IO.File]::ReadAllText((Join-Path $project $relative))
+        Assert-True ($content.Contains('Без подтверждённого максимума запрещены субагенты')) "Нет выбора режима: $relative"
+        Assert-True ($content.Contains('После каждого десятого завершённого цикла')) "Нет срока ревью: $relative"
+        Assert-True ($content -notmatch '(?i)[A-Z]:\\|\bxhigh\b') "Личный путь или старое правило: $relative"
+        if ($relative -ne 'PREFERENCES.md') {
+            Assert-True ([Text.Encoding]::UTF8.GetByteCount($content) -lt 10240) "Слишком большой блок: $relative"
+            Assert-True ($content.Contains('PREFERENCES.md') -and $content.Contains($recommendationsHashBeforeInitialSync)) "Нет ссылки на полный снимок: $relative"
+            continue
+        }
         Assert-True ($content.Contains('запрашивает явное подтверждение показанного дерева')) "Требование подтверждения не перенесено: $relative"
         Assert-True ($content.Contains('У каждого координатора ровно два прямых подчинённых. У каждого рабочего ноль подчинённых.')) "Предел ветвления не перенесён: $relative"
         Assert-True ($content.Contains('корневого координатора и координаторов всех уровней без исключений')) "Предел не охватывает все уровни: $relative"
         Assert-True ($content.Contains($rulesText)) "Правила и пример схемы перенесены не полностью: $relative"
         Assert-True ($content.Contains('# Глобальный реестр сервисов и инструментов разработки')) "Реестр не перенесён: $relative"
-        Assert-True ($content.Contains('У пользователя есть опыт работы с Vercel, и он доверяет сервису.')) "Обоснование не перенесено: $relative"
+        Assert-True ($content.Contains('Личный реестр хранится только у владельца.')) "Обоснование не перенесено: $relative"
         Assert-True ($content.Contains('## Снимок рекомендаций по координации')) "Заголовок снимка рекомендаций не перенесён: $relative"
         Assert-True ($content.Contains('Источник: COORDINATION_RECOMMENDATIONS.md')) "Источник снимка рекомендаций не указан: $relative"
         Assert-True ($content.Contains("SHA-256: $recommendationsHashBeforeInitialSync")) "Хеш снимка рекомендаций не указан: $relative"
@@ -134,7 +135,7 @@ try {
     $stateAfter = [System.IO.File]::ReadAllText($statePath) | ConvertFrom-Json
     Assert-True ($stateBefore.coordinationRecommendationsHash -cne $stateAfter.coordinationRecommendationsHash) 'Изменение только содержимого рекомендаций не обнаружено.'
     foreach ($relative in $targets) {
-        Assert-True ([System.IO.File]::ReadAllText((Join-Path $project $relative)).Contains($recommendationsSecondRevision)) "Снимок рекомендаций устарел: $relative"
+        Assert-True ([System.IO.File]::ReadAllText((Join-Path $project $relative)).Contains($stateAfter.coordinationRecommendationsHash)) "Снимок рекомендаций устарел: $relative"
     }
     $agentsText = [System.IO.File]::ReadAllText($agentsPath)
     Assert-True ($agentsText.StartsWith($prefix.TrimEnd()) -and $agentsText.EndsWith($suffix)) 'Изменены заметки пользователя вокруг блока.'
@@ -155,13 +156,13 @@ try {
     $registryStateAfter = [System.IO.File]::ReadAllText($statePath) | ConvertFrom-Json
     Assert-True ($registryStateBefore.registryHash -cne $registryStateAfter.registryHash) 'Изменение только содержимого реестра не обнаружено.'
     foreach ($relative in $targets) {
-        Assert-True ([System.IO.File]::ReadAllText((Join-Path $project $relative)).Contains($registrySecondRevision)) "Снимок реестра устарел: $relative"
+        Assert-True ([System.IO.File]::ReadAllText((Join-Path $project $relative)).Contains($registryStateAfter.registryHash)) "Снимок реестра устарел: $relative"
     }
     $agentsText = [System.IO.File]::ReadAllText($agentsPath)
     Assert-True ($agentsText.StartsWith($prefix.TrimEnd()) -and $agentsText.EndsWith($suffix)) 'Тест реестра изменил заметки пользователя вокруг блока.'
     Write-Output 'REGISTRY_ONLY_CHANGE_AND_NOTE_PRESERVATION=PASS'
 
-    [System.IO.File]::WriteAllText($agentsPath, $agentsText.Replace($recommendationsSecondRevision, 'Повреждённый снимок.'), $utf8)
+    [System.IO.File]::WriteAllText($agentsPath, $agentsText.Replace($stateAfter.coordinationRecommendationsHash, 'Повреждённый снимок.'), $utf8)
     Invoke-TestSync $project $template 'UPDATED'
     Assert-True ([System.IO.File]::ReadAllText($agentsPath) -ceq $agentsText) 'Управляемый снимок не восстановлен.'
     Write-Output 'MANAGED_SNAPSHOT_REPAIR=PASS'
@@ -188,13 +189,13 @@ try {
     [System.IO.File]::WriteAllText($historyPath, "$historyCommittedRevision`n", $utf8)
     $null = Invoke-TestGit $template @('add', '--', 'TECHNOLOGY_REGISTRY.md', 'COORDINATION_RECOMMENDATIONS.md', 'COORDINATION_HISTORY.md')
     $null = Invoke-TestGit $template @('-c', 'user.name=Template Test', '-c', 'user.email=template-test@example.invalid', 'commit', '--quiet', '-m', 'Добавить историю для теста')
-    Invoke-TestSync $project $template 'UPDATED'
+    Invoke-TestSync $project $template 'CURRENT'
     foreach ($relative in $targets) {
         Assert-True (-not [System.IO.File]::ReadAllText((Join-Path $project $relative)).Contains($historyCommittedRevision)) "История попала в управляемый блок: $relative"
     }
 
     [System.IO.File]::WriteAllText($historyPath, "$historyFirstRevision`n", $utf8)
-    Invoke-TestSync $project $template 'UPDATED'
+    Invoke-TestSync $project $template 'CURRENT'
     $historyStatusBefore = @(Invoke-TestGit $template @('status', '--porcelain=v1')) -join "`n"
     $historyStableHashes = @{}
     foreach ($relative in @($targets) + @('.git/template-instruction-sync.json')) {
@@ -242,6 +243,19 @@ try {
         Assert-True ((Get-FileHash -LiteralPath (Join-Path $project $relative)).Hash -eq $protectedHashes[$relative]) 'Проект изменён при отсутствии источника рекомендаций.'
     }
     Write-Output 'MISSING_RECOMMENDATIONS_NO_WRITES=PASS'
+
+    $rulesPath = Join-Path $template 'NEW_PROJECT_CHEATSHEET.md'
+    foreach ($entry in @('## Missing', ("## Перед каждым запросом`n" + ('a' * 8193)))) {
+        [IO.File]::WriteAllText($rulesPath, $rulesText.Replace('## Перед каждым запросом', $entry), $utf8)
+        $rejected = $false
+        try { $null = & $syncScript -ProjectRoot $project -TemplateRoot $template }
+        catch { $rejected = $_.Exception.Message -like '*раздел выбора режима*' }
+        Assert-True $rejected 'Некорректный раздел выбора режима принят.'
+        foreach ($relative in $protectedFiles) {
+            Assert-True ((Get-FileHash -LiteralPath (Join-Path $project $relative)).Hash -eq $protectedHashes[$relative]) 'Повреждённые инструкции перенесены.'
+        }
+    }
+    Write-Output 'INVALID_ENTRY_NO_WRITES=PASS'
 }
 finally {
     # Удаляем только созданный этим запуском каталог с точным случайным именем.

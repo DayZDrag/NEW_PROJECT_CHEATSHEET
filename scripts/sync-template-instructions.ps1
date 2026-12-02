@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Синхронизирует обязательные инструкции главного шаблона с проектными файлами.
 
@@ -109,7 +109,12 @@ function Write-Utf8Atomically {
 
     try {
         [System.IO.File]::WriteAllText($temporaryPath, $Content, $encoding)
-        [System.IO.File]::Move($temporaryPath, $Path, $true)
+        if ([System.IO.File]::Exists($Path)) {
+            [System.IO.File]::Replace($temporaryPath, $Path, [NullString]::Value)
+        }
+        else {
+            [System.IO.File]::Move($temporaryPath, $Path)
+        }
     }
     finally {
         if (Test-Path -LiteralPath $temporaryPath -PathType Leaf) {
@@ -234,11 +239,32 @@ if (Test-Path -LiteralPath $statePath -PathType Leaf) {
     }
 }
 
-$managedBlock = @"
+$entry = [regex]::Match($templateText, '(?ms)^## Перед каждым запросом\r?\n.+?(?=^## Главный источник шаблона\r?$)')
+if (-not $entry.Success -or [Text.Encoding]::UTF8.GetByteCount($entry.Value) -gt 8192) {
+    throw 'Отсутствует или слишком велик раздел выбора режима.'
+}
+$compactBlock = @"
+$beginMarker
+$($entry.Value.Trim())
+
+Полный снимок и промпты находятся в PREFERENCES.md в корне проекта.
+Из корня проекта для разработки выполни в PowerShell с согласованным корнем шаблона
+
+    & (Join-Path `$TemplateRoot 'scripts/sync-template-instructions.ps1') -ProjectRoot (Get-Location)
+
+При ошибке останови изменения. Проверь SYNC_RESULT и прочти обновлённые инструкции.
+
+NEW_PROJECT_CHEATSHEET.md SHA-256: $templateHash
+TECHNOLOGY_REGISTRY.md SHA-256: $registryHash
+COORDINATION_RECOMMENDATIONS.md SHA-256: $coordinationRecommendationsHash
+$endMarker
+"@.Trim()
+
+$fullBlock = @"
 $beginMarker
 ## Синхронизируемые обязательные инструкции главного шаблона
 
-Источник: `NEW_PROJECT_CHEATSHEET.md`; Git-коммит: $templateCommit; состояние источника: $templateState; SHA-256: $templateHash; отпечаток локального Git-состояния: $templateStatusHash.
+Источник: NEW_PROJECT_CHEATSHEET.md SHA-256: $templateHash
 
 Этот блок управляется скриптом `sync-template-instructions.ps1`. Не изменяйте и не удаляйте его вручную: при следующем рабочем цикле скрипт безопасно восстановит актуальную редакцию. Текст вне маркеров остаётся проектным и не перезаписывается.
 
@@ -278,6 +304,7 @@ $templateChanged = ($null -eq $previousState) -or
 
 $updatedTargets = [System.Collections.Generic.List[string]]::new()
 foreach ($target in $targets) {
+    $managedBlock = if ($target.RelativePath -eq 'PREFERENCES.md') { $fullBlock } else { $compactBlock }
     $targetPath = Get-PathInsideProject -Project $ProjectRoot -RelativePath $target.RelativePath
     $currentContent = if (Test-Path -LiteralPath $targetPath -PathType Leaf) {
         [System.IO.File]::ReadAllText($targetPath)
