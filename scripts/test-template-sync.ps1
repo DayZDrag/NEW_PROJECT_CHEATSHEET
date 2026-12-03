@@ -86,6 +86,7 @@ try {
         Assert-True ($content.Contains('Без подтверждённого максимума запрещены субагенты')) "Нет выбора режима: $relative"
         Assert-True ($content.Contains('После каждого десятого завершённого цикла')) "Нет срока ревью: $relative"
         Assert-True ($content -notmatch '(?i)[A-Z]:\\|\bxhigh\b') "Личный путь или старое правило: $relative"
+        Assert-True ($content.Contains('каждый зарегистрированный агент профессии проводит собственное ревью')) "Утеряно индивидуальное ревью: $relative"
         if ($relative -ne 'PREFERENCES.md') {
             Assert-True ([Text.Encoding]::UTF8.GetByteCount($content) -lt 10240) "Слишком большой блок: $relative"
             Assert-True ($content.Contains('PREFERENCES.md') -and $content.Contains($recommendationsHashBeforeInitialSync)) "Нет ссылки на полный снимок: $relative"
@@ -100,6 +101,7 @@ try {
         Assert-True ($content.Contains('## Снимок рекомендаций по координации')) "Заголовок снимка рекомендаций не перенесён: $relative"
         Assert-True ($content.Contains('Источник: COORDINATION_RECOMMENDATIONS.md')) "Источник снимка рекомендаций не указан: $relative"
         Assert-True ($content.Contains("SHA-256: $recommendationsHashBeforeInitialSync")) "Хеш снимка рекомендаций не указан: $relative"
+        Assert-True ($content.Contains('## Личный опыт каждой профессии') -and $content.Contains('## Инженер по кибербезопасности')) "Карточка профессии или правила журнала отсутствуют: $relative"
         Assert-True ($content.Contains($recommendationsSnapshotText)) "Рекомендации не перенесены: $relative"
     }
     Assert-True ([System.IO.File]::ReadAllText($agentsPath).StartsWith($prefix.TrimEnd())) 'Потерян проектный текст до блока.'

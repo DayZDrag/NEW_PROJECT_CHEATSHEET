@@ -247,7 +247,7 @@ $compactBlock = @"
 $beginMarker
 $($entry.Value.Trim())
 
-Полный снимок и промпты находятся в PREFERENCES.md в корне проекта.
+Полный снимок, карточки профессий и правила личного журнала находятся в PREFERENCES.md в корне проекта.
 Из корня проекта для разработки выполни в PowerShell с согласованным корнем шаблона
 
     & (Join-Path `$TemplateRoot 'scripts/sync-template-instructions.ps1') -ProjectRoot (Get-Location)
